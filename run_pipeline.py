@@ -353,7 +353,7 @@ class PipelineConfig:
         stage1_api_key: str = None,
 
         # Stage 2 configuration
-        stage2_model: str = "gemini-3.1-pro-preview-thinking",
+        stage2_model: str = "gemini-3.1-pro-preview",
         #stage2_model: str = "gpt-5.5",
         stage2_base_url: str = None,
         stage2_api_key: str = None,
@@ -419,7 +419,7 @@ class PipelineConfig:
         stage11_texture_max_wall_arts: int = 20,
         
         # LLM configuration
-        # model: str = "gemini-3.1-pro-preview-thinking",
+        # model: str = "gemini-3.1-pro-preview",
         base_url: str = None,
         api_key: str = None,
         model: str = None,
@@ -492,7 +492,7 @@ class PipelineConfig:
         self.stage2_api_key = stage2_api_key
 
         # Stage7–9 & small-object dedicated LLM overrides
-        self.stage7_model =  "gemini-3.1-pro-preview-thinking"
+        self.stage7_model =  "gemini-3.1-pro-preview"
         self.stage7_base_url = stage7_base_url
         self.stage7_api_key = stage7_api_key
 
@@ -506,7 +506,7 @@ class PipelineConfig:
         self.stage7_small_objects_base_url = stage7_small_objects_base_url
         self.stage7_small_objects_api_key = stage7_small_objects_api_key
 
-        self.stage8_small_describe_model =  "gemini-3.1-pro-preview-thinking"
+        self.stage8_small_describe_model =  "gemini-3.1-pro-preview"
         self.stage8_small_describe_base_url = stage8_small_describe_base_url
         self.stage8_small_describe_api_key = stage8_small_describe_api_key
 
@@ -539,7 +539,7 @@ class PipelineConfig:
         self.stage8_geometry_retry_delay = stage8_geometry_retry_delay
 
         # LLM
-        self.model = model or os.environ.get("SCENEGEN_MODEL") or "gemini-3.1-pro-preview-thinking"
+        self.model = model or os.environ.get("SCENEGEN_MODEL") or "gemini-3.1-pro-preview"
         self.base_url = base_url or os.environ.get("SCENEGEN_BASE_URL")
         self.api_key = api_key or os.environ.get("SCENEGEN_API_KEY") or os.environ.get("OPENAI_API_KEY")
         self.stage2_max_tokens = stage2_max_tokens
