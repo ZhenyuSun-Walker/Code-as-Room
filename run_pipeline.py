@@ -53,21 +53,6 @@ CURRENT_DIR = AGENT_UTILS_DIR
 sys.path.insert(0, str(AGENT_UTILS_DIR))
 sys.path.insert(0, str(PROJECT_ROOT))
 
-
-def _resolve_run_dir_path(run_dir: str) -> Path:
-    """Resolve a resume directory without silently selecting the wrong workspace."""
-    run_path = Path(run_dir).expanduser()
-    if run_path.is_absolute():
-        return run_path.resolve()
-
-    project_candidate = (PROJECT_ROOT / run_path).resolve()
-    legacy_candidate = (CURRENT_DIR / run_path).resolve()
-    if project_candidate.exists():
-        return project_candidate
-    if legacy_candidate.exists():
-        return legacy_candidate
-    return project_candidate
-
 # ============================================================================
 # Dynamically import stage runners
 # ============================================================================
@@ -367,8 +352,9 @@ class PipelineConfig:
         stage1_base_url: str = None,
         stage1_api_key: str = None,
 
-        # Stage 2 configuration. None means use the configured global model.
-        stage2_model: str = None,
+        # Stage 2 configuration
+        stage2_model: str = "gemini-3.1-pro-preview-thinking",
+        #stage2_model: str = "gpt-5.5",
         stage2_base_url: str = None,
         stage2_api_key: str = None,
 
@@ -457,7 +443,10 @@ class PipelineConfig:
         
         # Run directory: each run gets its own folder
         if run_dir:
-            self.output_dir = str(_resolve_run_dir_path(run_dir))
+            run_path = Path(run_dir)
+            if not run_path.is_absolute():
+                run_path = CURRENT_DIR / run_path
+            self.output_dir = str(run_path)
         elif output_dir:
             # Treat --output-dir as a parent directory and create a
             # `run_<timestamp>_<image_stem>` subfolder underneath it, matching
@@ -502,29 +491,32 @@ class PipelineConfig:
         self.stage2_base_url = stage2_base_url
         self.stage2_api_key = stage2_api_key
 
-        # Stage 5-10 and small-object dedicated LLM overrides. Unset values
-        # intentionally fall back to the global model in _resolve_stage_llm.
-        self.stage7_model = stage7_model
+        # Stage7–9 & small-object dedicated LLM overrides
+        self.stage7_model =  "gemini-3.1-pro-preview-thinking"
         self.stage7_base_url = stage7_base_url
         self.stage7_api_key = stage7_api_key
 
-        self.stage8_model = stage8_model
+
+        self.stage8_model =  "gpt-5.5"
         self.stage8_base_url = stage8_base_url
         self.stage8_api_key = stage8_api_key
 
-        self.stage7_small_objects_model = stage7_small_objects_model
+
+        self.stage7_small_objects_model =  None
         self.stage7_small_objects_base_url = stage7_small_objects_base_url
         self.stage7_small_objects_api_key = stage7_small_objects_api_key
 
-        self.stage8_small_describe_model = stage8_small_describe_model
+        self.stage8_small_describe_model =  "gemini-3.1-pro-preview-thinking"
         self.stage8_small_describe_base_url = stage8_small_describe_base_url
         self.stage8_small_describe_api_key = stage8_small_describe_api_key
 
-        self.stage9_small_geometry_model = stage9_small_geometry_model
+
+        self.stage9_small_geometry_model = None
         self.stage9_small_geometry_base_url = stage9_small_geometry_base_url
         self.stage9_small_geometry_api_key = stage9_small_geometry_api_key
 
-        self.stage9_model = stage9_model
+
+        self.stage9_model =  None
         self.stage9_base_url = stage9_base_url
         self.stage9_api_key = stage9_api_key
         
@@ -1877,7 +1869,10 @@ def _resolve_memory_file(run_dir: str = None) -> str:
     yields the absolute path verbatim.
     """
     if run_dir:
-        run_path = _resolve_run_dir_path(run_dir)
+        run_path = Path(run_dir)
+        if not run_path.is_absolute():
+            run_path = CURRENT_DIR / run_path
+        run_path = run_path.resolve()
         try:
             return str(run_path.relative_to(CURRENT_DIR) / "agent_memory.jsonl")
         except ValueError:
@@ -2597,16 +2592,6 @@ Recommended flow: Stage 1-4 → Stage 5-12
     # Validate arguments.
     if not args.image and args.start == 1:
         parser.error("--image is required, or use --start 2+ with --run-dir to resume from an existing run")
-
-    if args.run_dir:
-        resume_path = _resolve_run_dir_path(args.run_dir)
-        memory_path = resume_path / "agent_memory.jsonl"
-        if not resume_path.is_dir():
-            print(f"❌ Run directory does not exist: {resume_path}")
-            return 1
-        if args.start > 1 and not memory_path.exists():
-            print(f"❌ Resume memory does not exist: {memory_path}")
-            return 1
     
     if args.image and not os.path.exists(args.image):
         print(f"❌ Image does not exist: {args.image}")

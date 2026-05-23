@@ -4,7 +4,6 @@ import sys
 import json
 import base64
 import argparse
-import re
 import subprocess
 
 # Path setup
@@ -104,36 +103,6 @@ class Stage3Runner:
         if self.verbose:
             prefix = {"info": "[i]", "success": "[OK]", "warning": "[!]", "error": "[X]", "step": "[>]"}.get(level, "")
             print(f"{prefix} {msg}")
-
-    @staticmethod
-    def _normalize_blender_compatibility(code: str) -> str:
-        """Remove legacy preview-render API uses that break on Blender 4.x."""
-        if not code:
-            return code
-
-        normalized = code.replace("'BLENDER_EEVEE'", "'BLENDER_EEVEE_NEXT'")
-        normalized = normalized.replace('"BLENDER_EEVEE"', '"BLENDER_EEVEE_NEXT"')
-
-        lines = []
-        shadow_assignment = re.compile(
-            r"^(?P<indent>\s*)[A-Za-z_][A-Za-z0-9_.]*\.shadow_method\s*="
-        )
-        for line in normalized.splitlines():
-            match = shadow_assignment.match(line)
-            if match:
-                lines.append(
-                    f"{match.group('indent')}pass  "
-                    "# Material.shadow_method is unavailable in Blender 4.x."
-                )
-            else:
-                lines.append(line)
-        return "\n".join(lines)
-
-    def _set_current_code(self, code: str) -> None:
-        normalized = self._normalize_blender_compatibility(code)
-        if normalized != code:
-            self._log("Applied Blender 4.x preview compatibility cleanup", "info")
-        self.current_code = normalized
 
     def _apply_scene_addendum(self, base_prompt: str) -> str:
         """Append scene-specific addendum (e.g., lab) to the Stage3 system prompt.
@@ -264,9 +233,9 @@ Please generate complete, executable Blender Python code.
 
         try:
             response = self.llm.invoke(messages)
-            generated_code = extract_python_from_response(response)
+            self.current_code = extract_python_from_response(response)
 
-            if not generated_code:
+            if not self.current_code:
                 # Persist raw response for postmortem ("what did the LLM return that we failed to recognize as code?")
                 try:
                     os.makedirs(self.output_dir, exist_ok=True)
@@ -283,8 +252,6 @@ Please generate complete, executable Blender Python code.
                 except Exception:
                     self._log("Failed to extract code", "error")
                 return False
-
-            self._set_current_code(generated_code)
 
             # Validate syntax
             try:
@@ -316,9 +283,6 @@ Please generate complete, executable Blender Python code.
         # Render script
         render_image = os.path.join(self.output_dir, "render_topdown.png")
         layout_json = os.path.join(self.output_dir, "_layout.json")
-        for stale_path in (render_image, layout_json):
-            if os.path.exists(stale_path):
-                os.remove(stale_path)
         render_script = f'''
 import bpy
 import sys
@@ -524,16 +488,17 @@ print("Labels removed, render done!")
                 return render_image
             else:
                 self._log(f"Render output not found", "error")
-                error_msg = self._extract_render_error(result)
-                summary = next(
-                    (
-                        line.strip()
-                        for line in reversed(error_msg.splitlines())
-                        if line.strip()
-                    ),
-                    "Render failed without diagnostic output",
-                )
-                self._log(f"  {summary}", "error")
+                error_lines = []
+                if result.stderr:
+                    for line in result.stderr.split('\n'):
+                        if 'Error' in line or 'TypeError' in line or 'SyntaxError' in line:
+                            self._log(f"  {line.strip()}", "error")
+                            error_lines.append(line.strip())
+                if result.stdout:
+                    for line in result.stdout.split('\n'):
+                        if 'Error' in line or 'Traceback' in line:
+                            error_lines.append(line.strip())
+                error_msg = '\n'.join(error_lines) if error_lines else "Render failed with unknown error"
                 return {"error": error_msg}
 
         except subprocess.TimeoutExpired:
@@ -542,47 +507,6 @@ print("Labels removed, render done!")
         except Exception as e:
             self._log(f"Render error: {e}", "error")
             return {"error": str(e)}
-
-    @staticmethod
-    def _extract_render_error(result: subprocess.CompletedProcess) -> str:
-        """Return Blender's useful traceback instead of hiding non-matching errors."""
-        combined = "\n".join(
-            chunk for chunk in (result.stdout, result.stderr) if chunk
-        )
-        lines = [line.rstrip() for line in combined.splitlines()]
-        for index, line in enumerate(lines):
-            if line.lstrip().startswith("Traceback (most recent call last):"):
-                traceback_lines = [item for item in lines[index:] if item.strip()]
-                return "\n".join(traceback_lines)
-
-        diagnostic_markers = (
-            "Error", "Exception", "TypeError", "AttributeError",
-            "RuntimeError", "not found", "enum ",
-        )
-        diagnostic_lines = [
-            line.strip()
-            for line in lines
-            if any(marker in line for marker in diagnostic_markers)
-        ]
-        if diagnostic_lines:
-            return "\n".join(diagnostic_lines)
-        if result.returncode:
-            tail = "\n".join(line for line in lines[-8:] if line.strip())
-            return f"Blender exited with status {result.returncode}\n{tail}".rstrip()
-        return "Render output not produced; Blender returned without a diagnostic traceback."
-
-    def _render_with_code_repairs(self, max_repairs: int = 2) -> str | dict | None:
-        """Render, asking Code Critic for runtime repairs and verifying each repair."""
-        rendered = self._render_scene()
-        repairs = 0
-        while isinstance(rendered, dict) and "error" in rendered and repairs < max_repairs:
-            self._log("Render failed, launching Code Critic fix...", "warning")
-            if not self._fix_code_errors(rendered["error"]):
-                return rendered
-            repairs += 1
-            self._log("Re-rendering scene after Code Critic fix...", "step")
-            rendered = self._render_scene()
-        return rendered
     
     def _analyze_and_fix(self, rendered_image: str) -> float:
         """Analyze layout with structured data + visual comparison, then fix."""
@@ -802,9 +726,8 @@ Fix ONLY the listed issues. For MOVE: modify location=(x, y, z). For RESIZE: mod
             
             if fixed_code:
                 try:
-                    fixed_code = self._normalize_blender_compatibility(fixed_code)
                     compile(fixed_code, '<string>', 'exec')
-                    self._set_current_code(fixed_code)
+                    self.current_code = fixed_code
                     self._log("Code fixed", "success")
                 except SyntaxError as e:
                     self._log(f"Fixed code has syntax error, keeping original: {e.msg}", "warning")
@@ -878,9 +801,8 @@ Output the COMPLETE fixed Python script. Do NOT omit any part of the code."""
                     continue
 
                 try:
-                    fixed_code = self._normalize_blender_compatibility(fixed_code)
                     compile(fixed_code, '<string>', 'exec')
-                    self._set_current_code(fixed_code)
+                    self.current_code = fixed_code
                     self._log(f"Code Critic: fixed successfully (attempt {attempt + 1})", "success")
                     return True
                 except SyntaxError as e:
@@ -955,12 +877,13 @@ Output the COMPLETE fixed Python script. Do NOT omit any part of the code."""
                 self._log(f"Iteration {i + 1}/{self.max_iterations}", "step")
                 print(f"{'-' * 40}")
 
-                # Render; runtime repairs are verified immediately so a valid
-                # last repair is not discarded merely because the loop ended.
-                rendered = self._render_with_code_repairs()
+                # Render
+                rendered = self._render_scene()
                 if isinstance(rendered, dict) and "error" in rendered:
-                    with open(os.path.join(self.output_dir, f"stage3_iter{i+1}.py"), "w") as f:
-                        f.write(self.current_code)
+                    self._log("Render failed, launching Code Critic fix...", "warning")
+                    if self._fix_code_errors(rendered["error"]):
+                        with open(os.path.join(self.output_dir, f"stage3_iter{i+1}.py"), "w") as f:
+                            f.write(self.current_code)
                     continue
                 if not rendered:
                     self._log("Render failed (no error info); skipping this iteration", "warning")
