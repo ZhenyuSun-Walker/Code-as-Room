@@ -496,8 +496,8 @@ class PipelineConfig:
         self.stage7_base_url = stage7_base_url
         self.stage7_api_key = stage7_api_key
 
-
-        self.stage8_model =  "gpt-5.5"
+        # self.stage8_model = "gpt-5.5"
+        self.stage8_model = stage8_model or "gemini-3.1-pro-preview"
         self.stage8_base_url = stage8_base_url
         self.stage8_api_key = stage8_api_key
 
