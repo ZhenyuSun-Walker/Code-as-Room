@@ -176,14 +176,36 @@ The final Blender script is:
 <run_dir>/stage12_render/render_output.py
 ```
 
-Render or inspect it with Blender:
+On a headless server, build the scene, save the `.blend` file, and render
+the default nine-view image set with:
 
 ```bash
-/Applications/Blender.app/Contents/MacOS/Blender \
-  --python <run_dir>/stage12_render/render_output.py
+blender --background --python <run_dir>/stage12_render/render_output.py
 ```
 
-If Blender is not at the macOS path above, pass it to the pipeline:
+This writes:
+
+```text
+<run_dir>/stage12_render/scene.blend
+<run_dir>/stage12_render/views/*.png
+```
+
+`CODE_AS_ROOM_SAMPLES` controls Cycles quality per image; it does not control
+the number of image files. For a shorter render pass,
+`CODE_AS_ROOM_RENDER_MODE=preview` renders three views. To construct and save
+the Blender scene without rendering PNGs, use
+`CODE_AS_ROOM_RENDER_MODE=save_only`. A fast CPU-compatible preview command is:
+
+```bash
+CODE_AS_ROOM_RENDER_MODE=preview \
+CODE_AS_ROOM_RENDER_ENGINE=CYCLES \
+CODE_AS_ROOM_SAMPLES=8 \
+CODE_AS_ROOM_RESOLUTION=256 \
+blender --background --python <run_dir>/stage12_render/render_output.py
+```
+
+If Blender is not available as `blender` on `PATH`, pass its executable path
+to the pipeline:
 
 ```bash
 python run_pipeline.py --image example/example1.png --blender /path/to/blender
@@ -473,6 +495,8 @@ run_YYYYMMDD_HHMMSS_image/
 Important final artifacts:
 
 - `stage12_render/render_output.py`: final render-ready Blender script.
+- `stage12_render/scene.blend`: saved scene created by running the final script.
+- `stage12_render/views/*.png`: default nine overview and interior camera renders.
 - `stage11_texture/images/`: generated texture maps.
 - `stage11_texture/texture_manifest.json`: texture-generation manifest.
 - `stage10_material/material_config.json`: generated material configuration.

@@ -1421,6 +1421,126 @@ IMPORTANT: Only generate lighting + render setup. NO material code.
         }
 
     # ------------------------------------------------------------------
+    # Headless scene and image outputs
+    # ------------------------------------------------------------------
+
+    def _append_headless_output_block(self, code: str) -> str:
+        """Append model saving and multi-view rendering to the final script.
+
+        The source scene can contain top-level small-object creation after its
+        ``run_layout_engine()`` call. Appending this block at EOF guarantees
+        that saved/rendered outputs include those late additions.
+        """
+        marker = "# === STAGE 12 HEADLESS OUTPUTS ==="
+        code = code.split(marker, 1)[0].rstrip()
+
+        scene = self._extract_scene_info()
+        width = scene["scene_w"]
+        depth = scene["scene_d"]
+        height = scene["wall_h"]
+        x_inside = max(0.35, min(width * 0.42, width / 2.0 - 0.25))
+        y_inside = max(0.35, min(depth * 0.42, depth / 2.0 - 0.25))
+        corner_x = x_inside * 0.65
+        corner_y = y_inside * 0.65
+        eye_z = min(height - 0.25, max(1.35, height * 0.56))
+        focus_z = min(height - 0.45, max(0.9, eye_z * 0.76))
+        top_z = max(height + 2.5, max(width, depth) * 1.45)
+
+        block = f'''
+
+{marker}
+def _stage12_point_camera(camera, target):
+    from mathutils import Vector as _Stage12Vector
+    direction = _Stage12Vector(target) - camera.location
+    camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+
+
+def save_scene_and_render_views():
+    import bpy as _stage12_bpy
+    import os as _stage12_os
+
+    scene = _stage12_bpy.context.scene
+    output_root = _stage12_os.path.dirname(_stage12_os.path.abspath(__file__))
+    views_dir = _stage12_os.path.join(output_root, "views")
+    _stage12_os.makedirs(views_dir, exist_ok=True)
+
+    camera = _stage12_bpy.data.objects.get("Stage12_RenderCamera")
+    if camera is None:
+        camera_data = _stage12_bpy.data.cameras.new("Stage12_RenderCamera")
+        camera = _stage12_bpy.data.objects.new("Stage12_RenderCamera", camera_data)
+        scene.collection.objects.link(camera)
+    scene.camera = camera
+    camera.data.type = "PERSP"
+    camera.data.clip_start = 0.03
+    camera.data.clip_end = 200.0
+
+    all_views = [
+        ("overview_top", (0.0, 0.0, {top_z:.6f}), (0.0, 0.0, 0.45), 40),
+        ("inside_from_south", (0.0, {-y_inside:.6f}, {eye_z:.6f}), (0.0, {depth * 0.18:.6f}, {focus_z:.6f}), 22),
+        ("inside_from_north", (0.0, {y_inside:.6f}, {eye_z:.6f}), (0.0, {-depth * 0.18:.6f}, {focus_z:.6f}), 22),
+        ("inside_from_west", ({-x_inside:.6f}, 0.0, {eye_z:.6f}), ({width * 0.18:.6f}, 0.0, {focus_z:.6f}), 22),
+        ("inside_from_east", ({x_inside:.6f}, 0.0, {eye_z:.6f}), ({-width * 0.18:.6f}, 0.0, {focus_z:.6f}), 22),
+        ("inside_southwest_corner", ({-corner_x:.6f}, {-corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
+        ("inside_southeast_corner", ({corner_x:.6f}, {-corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
+        ("inside_northwest_corner", ({-corner_x:.6f}, {corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
+        ("inside_northeast_corner", ({corner_x:.6f}, {corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
+    ]
+
+    camera.location = all_views[0][1]
+    camera.data.lens = all_views[0][3]
+    _stage12_point_camera(camera, all_views[0][2])
+
+    mode = _stage12_os.environ.get("CODE_AS_ROOM_RENDER_MODE", "all").strip().lower()
+    views = all_views
+    if mode == "save_only":
+        views = []
+    elif mode == "preview":
+        views = all_views[:3]
+
+    engine = _stage12_os.environ.get("CODE_AS_ROOM_RENDER_ENGINE", "").strip().upper()
+    if engine in {{"CYCLES", "BLENDER_EEVEE_NEXT"}}:
+        scene.render.engine = engine
+    samples = _stage12_os.environ.get("CODE_AS_ROOM_SAMPLES", "").strip()
+    if samples and scene.render.engine == "CYCLES":
+        try:
+            scene.cycles.samples = max(1, int(samples))
+        except ValueError:
+            print("[stage12 output] ignored invalid CODE_AS_ROOM_SAMPLES:", samples)
+    resolution = _stage12_os.environ.get("CODE_AS_ROOM_RESOLUTION", "").strip()
+    if resolution:
+        try:
+            image_size = max(64, int(resolution))
+            scene.render.resolution_x = image_size
+            scene.render.resolution_y = image_size
+            scene.render.resolution_percentage = 100
+        except ValueError:
+            print("[stage12 output] ignored invalid CODE_AS_ROOM_RESOLUTION:", resolution)
+
+    scene.render.image_settings.file_format = "PNG"
+    blend_path = _stage12_os.path.join(output_root, "scene.blend")
+    _stage12_bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+    print("[stage12 output] scene saved:", blend_path)
+
+    for name, location, target, lens in views:
+        camera.location = location
+        camera.data.lens = lens
+        _stage12_point_camera(camera, target)
+        out_path = _stage12_os.path.join(views_dir, name + ".png")
+        scene.render.filepath = out_path
+        print("[stage12 render]", name, "->", out_path)
+        _stage12_bpy.ops.render.render(write_still=True)
+
+    if views:
+        _stage12_bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+        print("[stage12 output] rendered views:", len(views), "in", views_dir)
+
+
+if __name__ == "__main__":
+    save_scene_and_render_views()
+'''
+        return code + block
+
+    # ------------------------------------------------------------------
     # Save results
     # ------------------------------------------------------------------
 
@@ -1434,6 +1554,9 @@ IMPORTANT: Only generate lighting + render setup. NO material code.
             code = cleaner.clean_code(code)
         except Exception as e:
             self._log(f"Direction arrow cleanup skipped: {e}", "warning")
+
+        code = self._append_headless_output_block(code)
+        code = self._verify_and_fix_syntax(code)
 
         output_path = os.path.join(self.output_dir, "render_output.py")
         with open(output_path, "w", encoding="utf-8") as f:
