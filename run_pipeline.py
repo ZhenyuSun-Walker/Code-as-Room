@@ -382,7 +382,7 @@ class PipelineConfig:
         # Stage 3 configuration
         stage3_iterate: bool = True,
         stage3_target_score: float = 0.85,
-        blender_path: str = "/Applications/Blender.app/Contents/MacOS/Blender",
+        blender_path: str = "/home/ma-user/bin/blender",
         stage3_model: str = None,
         stage3_base_url: str = None,
         stage3_api_key: str = None,
@@ -2220,7 +2220,7 @@ Recommended flow: Stage 1-4 → Stage 5-12
     parser.add_argument("--no-iterate", action="store_true", help="Disable Stage 3 iteration")
     parser.add_argument("--target", "-t", type=float, default=0.85, help="Stage 3 target score")
     parser.add_argument("--blender", "-b", 
-                        default="/Applications/Blender.app/Contents/MacOS/Blender",
+                        default="/home/ma-user/bin/blender",
                         help="Blender executable path")
     parser.add_argument("--stage1-model", type=str, default=None,
                         help="Stage 1 dedicated model (default: gemini-3.1-pro-preview)")
