@@ -1446,7 +1446,7 @@ IMPORTANT: Only generate lighting + render setup. NO material code.
         focus_z = min(height - 0.45, max(0.9, eye_z * 0.76))
         top_z = max(height + 2.5, max(width, depth) * 1.45)
 
-        block = f'''
+        block = '''
 
 {marker}
 def _stage12_point_camera(camera, target):
@@ -1455,14 +1455,204 @@ def _stage12_point_camera(camera, target):
     camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
 
+def _stage12_env_int(_stage12_os, name, default, min_value=None):
+    raw = _stage12_os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        print("[stage12 output] ignored invalid %s: %s" % (name, raw))
+        return default
+    if min_value is not None:
+        value = max(min_value, value)
+    return value
+
+
+def _stage12_mesh_bounds(_stage12_bpy):
+    from mathutils import Vector as _Stage12Vector
+
+    _stage12_bpy.context.view_layer.update()
+    min_x = min_y = min_z = None
+    max_x = max_y = max_z = None
+    for obj in _stage12_bpy.context.scene.objects:
+        if obj.type != "MESH":
+            continue
+        try:
+            if not obj.visible_get():
+                continue
+        except Exception:
+            pass
+        for corner in obj.bound_box:
+            world = obj.matrix_world @ _Stage12Vector(corner)
+            if min_x is None:
+                min_x = max_x = world.x
+                min_y = max_y = world.y
+                min_z = max_z = world.z
+            else:
+                min_x = min(min_x, world.x)
+                max_x = max(max_x, world.x)
+                min_y = min(min_y, world.y)
+                max_y = max(max_y, world.y)
+                min_z = min(min_z, world.z)
+                max_z = max(max_z, world.z)
+    if min_x is None:
+        return (-5.0, -5.0, 5.0, 5.0, 0.0, 3.0)
+    return (min_x, min_y, max_x, max_y, min_z, max_z)
+
+
+def _stage12_expand_perspective_views(_stage12_bpy, _stage12_os, base_views):
+    target_count = _stage12_env_int(_stage12_os, "CODE_AS_ROOM_VIEW_COUNT", 50, 1)
+    if target_count <= len(base_views):
+        return base_views[:target_count]
+
+    min_x, min_y, max_x, max_y, _min_z, max_z = _stage12_mesh_bounds(_stage12_bpy)
+    width = max(0.1, max_x - min_x)
+    depth = max(0.1, max_y - min_y)
+    cx = (min_x + max_x) * 0.5
+    cy = (min_y + max_y) * 0.5
+    camera_z = min(max_z + 0.2, 2.2)
+    target_z = min(max_z * 0.45, 1.2)
+    inset_x = width * 0.16
+    inset_y = depth * 0.16
+    xs = [min_x + width * 0.22, cx, max_x - width * 0.22]
+    ys = [min_y + depth * 0.22, cy, max_y - depth * 0.22]
+    views = list(base_views)
+
+    def add(name, location, target, lens):
+        if len(views) < target_count:
+            views.append((name, location, target, lens))
+
+    for idx, x in enumerate(xs, 1):
+        add("auto_south_%02d" % idx, (x, min_y + inset_y, camera_z), (x, max_y - inset_y, target_z), 24)
+        add("auto_north_%02d" % idx, (x, max_y - inset_y, camera_z), (x, min_y + inset_y, target_z), 24)
+
+    for idx, y in enumerate(ys, 1):
+        add("auto_west_%02d" % idx, (min_x + inset_x, y, camera_z), (max_x - inset_x, y, target_z), 24)
+        add("auto_east_%02d" % idx, (max_x - inset_x, y, camera_z), (min_x + inset_x, y, target_z), 24)
+
+    corners = [
+        ("sw", min_x + inset_x, min_y + inset_y, max_x - inset_x, max_y - inset_y),
+        ("se", max_x - inset_x, min_y + inset_y, min_x + inset_x, max_y - inset_y),
+        ("nw", min_x + inset_x, max_y - inset_y, max_x - inset_x, min_y + inset_y),
+        ("ne", max_x - inset_x, max_y - inset_y, min_x + inset_x, min_y + inset_y),
+    ]
+    for label, lx, ly, tx, ty in corners:
+        add("auto_corner_%s_center" % label, (lx, ly, camera_z), (cx, cy, target_z), 22)
+        add("auto_corner_%s_cross" % label, (lx, ly, camera_z), (tx, ty, target_z), 26)
+
+    high_z = max_z + max(2.5, max(width, depth) * 0.22)
+    for idx, x in enumerate(xs, 1):
+        add("auto_high_south_%02d" % idx, (x, min_y + inset_y, high_z), (x, cy, target_z), 30)
+        add("auto_high_north_%02d" % idx, (x, max_y - inset_y, high_z), (x, cy, target_z), 30)
+    for idx, y in enumerate(ys, 1):
+        add("auto_high_west_%02d" % idx, (min_x + inset_x, y, high_z), (cx, y, target_z), 30)
+        add("auto_high_east_%02d" % idx, (max_x - inset_x, y, high_z), (cx, y, target_z), 30)
+
+    import math as _stage12_math
+    radius = max(width, depth) * 0.32
+    for idx in range(12):
+        angle = (2.0 * _stage12_math.pi * idx) / 12.0
+        tx = cx + _stage12_math.cos(angle) * radius
+        ty = cy + _stage12_math.sin(angle) * radius
+        add("auto_center_pan_%02d" % (idx + 1), (cx, cy, camera_z), (tx, ty, target_z), 24)
+
+    return views
+
+
+def _stage12_matrix_to_list(matrix):
+    return [[float(value) for value in row] for row in matrix]
+
+
+def _stage12_intrinsic_matrix(scene, camera):
+    cam_data = camera.data
+    scale = scene.render.resolution_percentage / 100.0
+    res_x = scene.render.resolution_x * scale
+    res_y = scene.render.resolution_y * scale
+    pixel_aspect = scene.render.pixel_aspect_x / scene.render.pixel_aspect_y
+
+    sensor_fit = cam_data.sensor_fit
+    if sensor_fit == "AUTO":
+        sensor_fit = "HORIZONTAL" if res_x * pixel_aspect >= res_y else "VERTICAL"
+
+    if sensor_fit == "VERTICAL":
+        alpha_v = cam_data.lens * res_y / cam_data.sensor_height
+        alpha_u = alpha_v / pixel_aspect
+    else:
+        alpha_u = cam_data.lens * res_x / cam_data.sensor_width
+        alpha_v = alpha_u * pixel_aspect
+
+    u_0 = res_x * 0.5 - cam_data.shift_x * res_x
+    v_0 = res_y * 0.5 + cam_data.shift_y * res_y
+    return [
+        [float(alpha_u), 0.0, float(u_0)],
+        [0.0, float(alpha_v), float(v_0)],
+        [0.0, 0.0, 1.0],
+    ]
+
+
+def _stage12_write_camera_metadata(_stage12_bpy, _stage12_os, scene, camera, cameras_dir, name, image_path, output_root):
+    import json as _stage12_json
+    from mathutils import Matrix as _Stage12Matrix
+
+    scale = scene.render.resolution_percentage / 100.0
+    res_x = int(scene.render.resolution_x * scale)
+    res_y = int(scene.render.resolution_y * scale)
+    world_to_camera_blender = camera.matrix_world.inverted()
+    blender_to_cv = _Stage12Matrix((
+        (1.0, 0.0, 0.0, 0.0),
+        (0.0, -1.0, 0.0, 0.0),
+        (0.0, 0.0, -1.0, 0.0),
+        (0.0, 0.0, 0.0, 1.0),
+    ))
+    world_to_camera_cv = blender_to_cv @ world_to_camera_blender
+    depsgraph = _stage12_bpy.context.evaluated_depsgraph_get()
+    projection_matrix = camera.calc_matrix_camera(
+        depsgraph,
+        x=res_x,
+        y=res_y,
+        scale_x=scene.render.pixel_aspect_x,
+        scale_y=scene.render.pixel_aspect_y,
+    )
+
+    metadata = {
+        "name": name,
+        "image_path": _stage12_os.path.relpath(image_path, output_root),
+        "resolution": [res_x, res_y],
+        "projection_type": camera.data.type,
+        "intrinsic_matrix": _stage12_intrinsic_matrix(scene, camera),
+        "world_to_camera_blender": _stage12_matrix_to_list(world_to_camera_blender),
+        "camera_to_world_blender": _stage12_matrix_to_list(camera.matrix_world),
+        "world_to_camera_cv": _stage12_matrix_to_list(world_to_camera_cv),
+        "projection_matrix": _stage12_matrix_to_list(projection_matrix),
+        "camera_location": [float(v) for v in camera.location],
+        "camera_rotation_euler": [float(v) for v in camera.rotation_euler],
+        "lens_mm": float(camera.data.lens),
+        "sensor_width_mm": float(camera.data.sensor_width),
+        "sensor_height_mm": float(camera.data.sensor_height),
+        "shift": [float(camera.data.shift_x), float(camera.data.shift_y)],
+        "clip": [float(camera.data.clip_start), float(camera.data.clip_end)],
+    }
+
+    camera_path = _stage12_os.path.join(cameras_dir, name + ".json")
+    with open(camera_path, "w", encoding="utf-8") as f:
+        _stage12_json.dump(metadata, f, indent=2)
+    return camera_path
+
+
 def save_scene_and_render_views():
     import bpy as _stage12_bpy
     import os as _stage12_os
 
     scene = _stage12_bpy.context.scene
     output_root = _stage12_os.path.dirname(_stage12_os.path.abspath(__file__))
-    views_dir = _stage12_os.path.join(output_root, "views")
-    _stage12_os.makedirs(views_dir, exist_ok=True)
+    views_root = _stage12_os.path.join(output_root, "views")
+    rgb_dir = _stage12_os.path.join(views_root, "rgb")
+    rgb_td_dir = _stage12_os.path.join(views_root, "rgb_td")
+    cameras_dir = _stage12_os.path.join(views_root, "cameras")
+    _stage12_os.makedirs(rgb_dir, exist_ok=True)
+    _stage12_os.makedirs(rgb_td_dir, exist_ok=True)
+    _stage12_os.makedirs(cameras_dir, exist_ok=True)
 
     camera = _stage12_bpy.data.objects.get("Stage12_RenderCamera")
     if camera is None:
@@ -1475,16 +1665,17 @@ def save_scene_and_render_views():
     camera.data.clip_end = 200.0
 
     all_views = [
-        ("overview_top", (0.0, 0.0, {top_z:.6f}), (0.0, 0.0, 0.45), 40),
-        ("inside_from_south", (0.0, {-y_inside:.6f}, {eye_z:.6f}), (0.0, {depth * 0.18:.6f}, {focus_z:.6f}), 22),
-        ("inside_from_north", (0.0, {y_inside:.6f}, {eye_z:.6f}), (0.0, {-depth * 0.18:.6f}, {focus_z:.6f}), 22),
-        ("inside_from_west", ({-x_inside:.6f}, 0.0, {eye_z:.6f}), ({width * 0.18:.6f}, 0.0, {focus_z:.6f}), 22),
-        ("inside_from_east", ({x_inside:.6f}, 0.0, {eye_z:.6f}), ({-width * 0.18:.6f}, 0.0, {focus_z:.6f}), 22),
-        ("inside_southwest_corner", ({-corner_x:.6f}, {-corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
-        ("inside_southeast_corner", ({corner_x:.6f}, {-corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
-        ("inside_northwest_corner", ({-corner_x:.6f}, {corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
-        ("inside_northeast_corner", ({corner_x:.6f}, {corner_y:.6f}, {eye_z:.6f}), (0.0, 0.0, {focus_z:.6f}), 20),
+        ("overview_top", (0.0, 0.0, __TOP_Z__), (0.0, 0.0, 0.45), 40),
+        ("inside_from_south", (0.0, __NEG_Y_INSIDE__, __EYE_Z__), (0.0, __FOCUS_Y_POS__, __FOCUS_Z__), 22),
+        ("inside_from_north", (0.0, __Y_INSIDE__, __EYE_Z__), (0.0, __FOCUS_Y_NEG__, __FOCUS_Z__), 22),
+        ("inside_from_west", (__NEG_X_INSIDE__, 0.0, __EYE_Z__), (__FOCUS_X_POS__, 0.0, __FOCUS_Z__), 22),
+        ("inside_from_east", (__X_INSIDE__, 0.0, __EYE_Z__), (__FOCUS_X_NEG__, 0.0, __FOCUS_Z__), 22),
+        ("inside_southwest_corner", (__NEG_CORNER_X__, __NEG_CORNER_Y__, __EYE_Z__), (0.0, 0.0, __FOCUS_Z__), 20),
+        ("inside_southeast_corner", (__CORNER_X__, __NEG_CORNER_Y__, __EYE_Z__), (0.0, 0.0, __FOCUS_Z__), 20),
+        ("inside_northwest_corner", (__NEG_CORNER_X__, __CORNER_Y__, __EYE_Z__), (0.0, 0.0, __FOCUS_Z__), 20),
+        ("inside_northeast_corner", (__CORNER_X__, __CORNER_Y__, __EYE_Z__), (0.0, 0.0, __FOCUS_Z__), 20),
     ]
+    all_views = _stage12_expand_perspective_views(_stage12_bpy, _stage12_os, all_views)
 
     camera.location = all_views[0][1]
     camera.data.lens = all_views[0][3]
@@ -1523,21 +1714,50 @@ def save_scene_and_render_views():
 
     for name, location, target, lens in views:
         camera.location = location
+        camera.data.type = "PERSP"
         camera.data.lens = lens
         _stage12_point_camera(camera, target)
-        out_path = _stage12_os.path.join(views_dir, name + ".png")
+        is_topdown = name == "overview_top"
+        image_dir = rgb_td_dir if is_topdown else rgb_dir
+        out_path = _stage12_os.path.join(image_dir, name + ".png")
         scene.render.filepath = out_path
         print("[stage12 render]", name, "->", out_path)
         _stage12_bpy.ops.render.render(write_still=True)
+        if is_topdown:
+            stale_camera_path = _stage12_os.path.join(cameras_dir, name + ".json")
+            if _stage12_os.path.exists(stale_camera_path):
+                _stage12_os.remove(stale_camera_path)
+        else:
+            _stage12_write_camera_metadata(_stage12_bpy, _stage12_os, scene, camera, cameras_dir, name, out_path, output_root)
 
     if views:
         _stage12_bpy.ops.wm.save_as_mainfile(filepath=blend_path)
-        print("[stage12 output] rendered views:", len(views), "in", views_dir)
+        print("[stage12 output] rendered views:", len(views), "in", views_root)
 
 
 if __name__ == "__main__":
     save_scene_and_render_views()
 '''
+        replacements = {
+            "{marker}": marker,
+            "__TOP_Z__": f"{top_z:.6f}",
+            "__NEG_Y_INSIDE__": f"{-y_inside:.6f}",
+            "__Y_INSIDE__": f"{y_inside:.6f}",
+            "__NEG_X_INSIDE__": f"{-x_inside:.6f}",
+            "__X_INSIDE__": f"{x_inside:.6f}",
+            "__NEG_CORNER_X__": f"{-corner_x:.6f}",
+            "__CORNER_X__": f"{corner_x:.6f}",
+            "__NEG_CORNER_Y__": f"{-corner_y:.6f}",
+            "__CORNER_Y__": f"{corner_y:.6f}",
+            "__EYE_Z__": f"{eye_z:.6f}",
+            "__FOCUS_Z__": f"{focus_z:.6f}",
+            "__FOCUS_Y_POS__": f"{depth * 0.18:.6f}",
+            "__FOCUS_Y_NEG__": f"{-depth * 0.18:.6f}",
+            "__FOCUS_X_POS__": f"{width * 0.18:.6f}",
+            "__FOCUS_X_NEG__": f"{-width * 0.18:.6f}",
+        }
+        for token, value in replacements.items():
+            block = block.replace(token, value)
         return code + block
 
     # ------------------------------------------------------------------

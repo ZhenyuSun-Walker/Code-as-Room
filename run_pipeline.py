@@ -1654,7 +1654,7 @@ class UnifiedPipeline:
             return False, None, {"error": str(e)}
 
     # ========================================================================
-    # Stage 12: render-ready script generation (stage12_render)
+    # Stage 12: render-ready script generation (50 perspective RGB views + camera metadata)
     # ========================================================================
     def run_stage12(self) -> Tuple[bool, Any, Dict]:
         """Run Stage 12: render-ready script generation with lighting and render settings."""
