@@ -1678,9 +1678,35 @@ class UnifiedPipeline:
             )
 
             success, code = runner.run()
-            self.results["stage12"] = {"success": success}
+            run_name = os.path.basename(self.config.output_dir.rstrip(os.sep))
+            view_dir_name = re.sub(r"[^A-Za-z0-9_]+", "_", run_name).strip("_") or "scene"
+            run_tokens = run_name.split("_")
+            scene_id = category = None
+            for index, token in enumerate(run_tokens):
+                if re.fullmatch(r"\d{3}", token):
+                    scene_id = token
+                    if index + 1 < len(run_tokens):
+                        category = run_tokens[index + 1]
+                    break
+            fp_match = re.search(r"(fp\d+)", run_name)
+            variant_match = re.search(r"#(\d+)", run_name)
+            if scene_id and category and fp_match:
+                view_dir_name = f"{scene_id}_{category}_{fp_match.group(1)}_{variant_match.group(1) if variant_match else '0'}"
 
-            return success, code, {"success": success}
+            render_root = os.path.join(self.config.output_dir, "stage12_render", view_dir_name)
+            render_outputs = {
+                "view_dir": render_root,
+                "rgb_dir": os.path.join(render_root, "rgb"),
+                "rgb_td_dir": os.path.join(render_root, "rgb_td"),
+                "cameras_dir": os.path.join(render_root, "cameras"),
+                "rgb_filename_pattern": "%d.png",
+                "camera_filename_pattern": "%d.json",
+                "topdown_filename": "rgb_td.png",
+                "default_view_count": 50,
+            }
+            self.results["stage12"] = {"success": success, "render_outputs": render_outputs}
+
+            return success, code, {"success": success, "render_outputs": render_outputs}
 
         except Exception as e:
             self._log(f"Stage 12 (render) error: {e}", "error")

@@ -1591,7 +1591,7 @@ def _stage12_intrinsic_matrix(scene, camera):
     ]
 
 
-def _stage12_write_camera_metadata(_stage12_bpy, _stage12_os, scene, camera, cameras_dir, name, image_path, output_root):
+def _stage12_write_camera_metadata(_stage12_bpy, _stage12_os, scene, camera, cameras_dir, name, image_path, output_root, extra=None):
     import json as _stage12_json
     from mathutils import Matrix as _Stage12Matrix
 
@@ -1633,11 +1633,35 @@ def _stage12_write_camera_metadata(_stage12_bpy, _stage12_os, scene, camera, cam
         "shift": [float(camera.data.shift_x), float(camera.data.shift_y)],
         "clip": [float(camera.data.clip_start), float(camera.data.clip_end)],
     }
+    if extra:
+        metadata.update(extra)
 
     camera_path = _stage12_os.path.join(cameras_dir, name + ".json")
     with open(camera_path, "w", encoding="utf-8") as f:
         _stage12_json.dump(metadata, f, indent=2)
     return camera_path
+
+
+def _stage12_scene_output_name(_stage12_os, output_root):
+    import re as _stage12_re
+
+    run_name = _stage12_os.path.basename(_stage12_os.path.dirname(output_root))
+    tokens = run_name.split("_")
+    scene_id = None
+    category = None
+    for index, token in enumerate(tokens):
+        if _stage12_re.fullmatch(r"\d{3}", token):
+            scene_id = token
+            if index + 1 < len(tokens):
+                category = tokens[index + 1]
+            break
+    fp_match = _stage12_re.search(r"(fp\d+)", run_name)
+    variant_match = _stage12_re.search(r"#(\d+)", run_name)
+    if scene_id and category and fp_match:
+        variant = variant_match.group(1) if variant_match else "0"
+        return "%s_%s_%s_%s" % (scene_id, category, fp_match.group(1), variant)
+    safe_name = _stage12_re.sub(r"[^A-Za-z0-9_]+", "_", run_name).strip("_")
+    return safe_name or "scene"
 
 
 def save_scene_and_render_views():
@@ -1646,7 +1670,7 @@ def save_scene_and_render_views():
 
     scene = _stage12_bpy.context.scene
     output_root = _stage12_os.path.dirname(_stage12_os.path.abspath(__file__))
-    views_root = _stage12_os.path.join(output_root, "views")
+    views_root = _stage12_os.path.join(output_root, _stage12_scene_output_name(_stage12_os, output_root))
     rgb_dir = _stage12_os.path.join(views_root, "rgb")
     rgb_td_dir = _stage12_os.path.join(views_root, "rgb_td")
     cameras_dir = _stage12_os.path.join(views_root, "cameras")
@@ -1689,7 +1713,7 @@ def save_scene_and_render_views():
         views = all_views[:3]
 
     engine = _stage12_os.environ.get("CODE_AS_ROOM_RENDER_ENGINE", "").strip().upper()
-    if engine in {{"CYCLES", "BLENDER_EEVEE_NEXT"}}:
+    if engine in {"CYCLES", "BLENDER_EEVEE_NEXT"}:
         scene.render.engine = engine
     samples = _stage12_os.environ.get("CODE_AS_ROOM_SAMPLES", "").strip()
     if samples and scene.render.engine == "CYCLES":
@@ -1712,6 +1736,7 @@ def save_scene_and_render_views():
     _stage12_bpy.ops.wm.save_as_mainfile(filepath=blend_path)
     print("[stage12 output] scene saved:", blend_path)
 
+    rgb_index = 0
     for name, location, target, lens in views:
         camera.location = location
         camera.data.type = "PERSP"
@@ -1719,16 +1744,23 @@ def save_scene_and_render_views():
         _stage12_point_camera(camera, target)
         is_topdown = name == "overview_top"
         image_dir = rgb_td_dir if is_topdown else rgb_dir
-        out_path = _stage12_os.path.join(image_dir, name + ".png")
+        output_name = "rgb_td" if is_topdown else str(rgb_index)
+        if not is_topdown:
+            rgb_index += 1
+        out_path = _stage12_os.path.join(image_dir, output_name + ".png")
         scene.render.filepath = out_path
         print("[stage12 render]", name, "->", out_path)
         _stage12_bpy.ops.render.render(write_still=True)
         if is_topdown:
-            stale_camera_path = _stage12_os.path.join(cameras_dir, name + ".json")
-            if _stage12_os.path.exists(stale_camera_path):
-                _stage12_os.remove(stale_camera_path)
+            for stale_name in (name, output_name):
+                stale_camera_path = _stage12_os.path.join(cameras_dir, stale_name + ".json")
+                if _stage12_os.path.exists(stale_camera_path):
+                    _stage12_os.remove(stale_camera_path)
         else:
-            _stage12_write_camera_metadata(_stage12_bpy, _stage12_os, scene, camera, cameras_dir, name, out_path, output_root)
+            _stage12_write_camera_metadata(
+                _stage12_bpy, _stage12_os, scene, camera, cameras_dir, output_name, out_path, output_root,
+                extra={"source_view_name": name},
+            )
 
     if views:
         _stage12_bpy.ops.wm.save_as_mainfile(filepath=blend_path)
