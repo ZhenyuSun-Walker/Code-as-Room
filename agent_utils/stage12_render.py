@@ -1642,6 +1642,83 @@ def _stage12_write_camera_metadata(_stage12_bpy, _stage12_os, scene, camera, cam
     return camera_path
 
 
+def _stage12_clear_depth_output(scene):
+    if not scene.use_nodes or scene.node_tree is None:
+        return
+    nodes = scene.node_tree.nodes
+    for node in list(nodes):
+        if node.name.startswith("Stage12_DepthOutput"):
+            nodes.remove(node)
+
+
+def _stage12_configure_depth_output(_stage12_bpy, _stage12_os, scene, depth_dir, output_name):
+    _stage12_os.makedirs(depth_dir, exist_ok=True)
+    for view_layer in scene.view_layers:
+        view_layer.use_pass_z = True
+    try:
+        _stage12_bpy.context.view_layer.use_pass_z = True
+    except Exception:
+        pass
+
+    scene.use_nodes = True
+    tree = scene.node_tree
+    nodes = tree.nodes
+    links = tree.links
+    render_layers = None
+    for node in nodes:
+        if node.bl_idname == "CompositorNodeRLayers":
+            render_layers = node
+            break
+    if render_layers is None:
+        render_layers = nodes.new(type="CompositorNodeRLayers")
+
+    composite = None
+    for node in nodes:
+        if node.bl_idname == "CompositorNodeComposite":
+            composite = node
+            break
+    if composite is None:
+        composite = nodes.new(type="CompositorNodeComposite")
+    image_socket = render_layers.outputs.get("Image")
+    if image_socket is not None and not composite.inputs["Image"].is_linked:
+        links.new(image_socket, composite.inputs["Image"])
+
+    z_socket = render_layers.outputs.get("Depth") or render_layers.outputs.get("Z")
+    if z_socket is None:
+        print("[stage12 output] depth pass socket not found; skipping depth output for", output_name)
+        return None
+
+    _stage12_clear_depth_output(scene)
+    depth_output = nodes.new(type="CompositorNodeOutputFile")
+    depth_output.name = "Stage12_DepthOutput"
+    depth_output.label = "Stage12 Depth EXR"
+    depth_output.base_path = depth_dir
+    depth_output.format.file_format = "OPEN_EXR"
+    depth_output.format.color_depth = "32"
+    depth_output.format.color_mode = "BW"
+    depth_output.file_slots[0].path = output_name + "_"
+    links.new(z_socket, depth_output.inputs[0])
+    return _stage12_os.path.join(depth_dir, output_name + ".exr")
+
+
+def _stage12_finalize_depth_output(_stage12_os, depth_dir, output_name):
+    import glob as _stage12_glob
+
+    target_path = _stage12_os.path.join(depth_dir, output_name + ".exr")
+    candidates = _stage12_glob.glob(_stage12_os.path.join(depth_dir, output_name + "_*.exr"))
+    if not candidates:
+        return target_path if _stage12_os.path.exists(target_path) else None
+
+    latest = max(candidates, key=_stage12_os.path.getmtime)
+    if _stage12_os.path.exists(target_path):
+        _stage12_os.remove(target_path)
+    _stage12_os.replace(latest, target_path)
+    for candidate in candidates:
+        if candidate != latest and _stage12_os.path.exists(candidate):
+            _stage12_os.remove(candidate)
+    return target_path
+
+
 def _stage12_scene_output_name(_stage12_os, output_root):
     import re as _stage12_re
 
@@ -1673,9 +1750,11 @@ def save_scene_and_render_views():
     views_root = _stage12_os.path.join(output_root, _stage12_scene_output_name(_stage12_os, output_root))
     rgb_dir = _stage12_os.path.join(views_root, "rgb")
     rgb_td_dir = _stage12_os.path.join(views_root, "rgb_td")
+    depth_dir = _stage12_os.path.join(views_root, "depth")
     cameras_dir = _stage12_os.path.join(views_root, "cameras")
     _stage12_os.makedirs(rgb_dir, exist_ok=True)
     _stage12_os.makedirs(rgb_td_dir, exist_ok=True)
+    _stage12_os.makedirs(depth_dir, exist_ok=True)
     _stage12_os.makedirs(cameras_dir, exist_ok=True)
 
     camera = _stage12_bpy.data.objects.get("Stage12_RenderCamera")
@@ -1748,6 +1827,11 @@ def save_scene_and_render_views():
         if not is_topdown:
             rgb_index += 1
         out_path = _stage12_os.path.join(image_dir, output_name + ".png")
+        depth_path = None
+        if is_topdown:
+            _stage12_clear_depth_output(scene)
+        else:
+            depth_path = _stage12_configure_depth_output(_stage12_bpy, _stage12_os, scene, depth_dir, output_name)
         scene.render.filepath = out_path
         print("[stage12 render]", name, "->", out_path)
         _stage12_bpy.ops.render.render(write_still=True)
@@ -1757,9 +1841,14 @@ def save_scene_and_render_views():
                 if _stage12_os.path.exists(stale_camera_path):
                     _stage12_os.remove(stale_camera_path)
         else:
+            if depth_path:
+                depth_path = _stage12_finalize_depth_output(_stage12_os, depth_dir, output_name)
             _stage12_write_camera_metadata(
                 _stage12_bpy, _stage12_os, scene, camera, cameras_dir, output_name, out_path, output_root,
-                extra={"source_view_name": name},
+                extra={
+                    "source_view_name": name,
+                    "depth_path": _stage12_os.path.relpath(depth_path, output_root) if depth_path else None,
+                },
             )
 
     if views:
