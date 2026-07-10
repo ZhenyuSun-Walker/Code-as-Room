@@ -15,7 +15,7 @@
   "stage8_small_describe_model": null,
   "stage9_small_geometry_model": null,
   "stage10_material_model": null,
-  "stage11_texture_model": "gemini-3-pro-image-preview",
+  "stage11_texture_model": "gemini-3.1-flash-image-preview",
   "stage11_texture_base_url": "https://api.getgoapi.com",
   "stage11_texture_api_key": null,
   "stage11_texture_image_size": "1K",
