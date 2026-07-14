@@ -2,7 +2,7 @@
 
 cd "$(dirname "$0")" || exit 1
 
-for image in data/MansionWorld/mansionworld_100/{035..055}_*.png; do
+for image in data/MansionWorld/mansionworld_100/{099..100}_*.png; do
     echo "正在处理：$image"
 
     python run_pipeline.py \
