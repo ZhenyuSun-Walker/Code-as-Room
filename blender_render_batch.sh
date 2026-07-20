@@ -2,7 +2,7 @@
 
 shopt -s nullglob
 
-for num in $(seq -w 36 100); do
+for num in $(seq -w 021 100); do
     scripts=(outputs/*_"${num}"_*/stage12_render/render_output.py)
 
     if ((${#scripts[@]} == 0)); then
@@ -13,7 +13,7 @@ for num in $(seq -w 36 100); do
     for script in "${scripts[@]}"; do
         echo "[运行] $script"
 
-        if blender -b --python "$script"; then
+        if taskset -c 0-8 blender -b --python "$script"; then
             echo "[完成] $script"
         else
             echo "[失败] $script" >&2
