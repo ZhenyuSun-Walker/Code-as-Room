@@ -1,6 +1,6 @@
 .env
 __pycache__/
 *.pyc
-outputs/
+outputs
 generated_images/
 agent_utils/pipeline_output/
